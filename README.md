@@ -15,9 +15,9 @@ même moteur ATK (VST/JSFX), mêmes HRIR, mêmes réglages.
    *Informations complémentaires › Exécuter quand même*.
 3. Au premier lancement, Tune Manager propose d'installer la chaîne audio en un clic.
 
-Les mises à jour suivantes sont proposées automatiquement au lancement de Tune Manager.
-Le dépôt étant privé, il faut un jeton GitHub en lecture seule (*Paramètres › Mises à jour de Tune Manager*),
-ou GitHub CLI connecté (`gh auth login`).
+Les mises à jour suivantes sont proposées automatiquement au lancement de Tune Manager, sans compte GitHub.
+Un jeton GitHub (*Paramètres › Mises à jour de Tune Manager*) ou GitHub CLI connecté (`gh auth login`) reste
+utilisable si le dépôt redevient privé.
 
 ## Ce que fait le logiciel
 

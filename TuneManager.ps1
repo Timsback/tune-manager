@@ -1650,6 +1650,8 @@ if ($InstallApp) {
         $src = Split-Path $PSCommandPath
         Copy-Item $PSCommandPath (Join-Path $AppDir 'TuneManager.ps1') -Force
         foreach ($f in 'TuneManager.ico', 'README.md') { if (Test-Path (Join-Path $src $f)) { Copy-Item (Join-Path $src $f) $AppDir -Force } }
+        # version.txt / repo.txt (dans Setup\ en developpement) : sans eux, la recherche de mise a jour ne marche pas
+        foreach ($f in 'version.txt', 'repo.txt') { $v = Read-AppFile $f; if ($v) { [IO.File]::WriteAllText((Join-Path $AppDir $f), "$v`r`n") } }
         $app = Join-Path $AppDir 'TuneManager.ps1'
         New-AppShortcut (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Tune Manager.lnk') $app
         New-AppShortcut (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Tune Manager.lnk') $app
@@ -3330,7 +3332,7 @@ $ui.BtnUpdate.Add_Click({
     finally { $win.Cursor = $null; $ui.BtnUpdate.IsEnabled = $true }
 })
 # ---- Mise a jour de Tune Manager lui-meme
-#  1. GitHub : derniere Release du depot prive (repo.txt), avec un jeton d'acces
+#  1. GitHub : derniere Release du depot (repo.txt), avec le jeton d'acces s'il y en a un
 #  2. Secours (developpement) : l'installeur local d'origine a ete recompile depuis
 $GhTokF = Join-Path $env:APPDATA 'TuneManager\github.token'
 function Get-GitHubToken {
@@ -3344,11 +3346,15 @@ function Save-GitHubToken([string]$t) {
 }
 function Get-GitHubRelease {
     if (-not $AppRepo) { throw "Aucun dépôt GitHub configuré (repo.txt)." }
-    $tok = Get-GitHubToken; if (-not $tok) { throw "Pas de jeton GitHub : renseigne-le dans Paramètres." }
-    $h = @{ Authorization = "Bearer $tok"; 'User-Agent' = 'TuneManager'; Accept = 'application/vnd.github+json' }
-    $r = Invoke-RestMethod "https://api.github.com/repos/$AppRepo/releases/latest" -Headers $h -TimeoutSec 15
+    # Depot public : le jeton est facultatif. Sans jeton (ou jeton refuse), on interroge GitHub anonymement.
+    $url = "https://api.github.com/repos/$AppRepo/releases/latest"
+    $h = @{ 'User-Agent' = 'TuneManager'; Accept = 'application/vnd.github+json' }
+    $tok = Get-GitHubToken; $r = $null
+    if ($tok) { try { $r = Invoke-RestMethod $url -Headers ($h + @{ Authorization = "Bearer $tok" }) -TimeoutSec 15 } catch { $tok = $null } }
+    if (-not $r) { $r = Invoke-RestMethod $url -Headers $h -TimeoutSec 15 }
     $asset = $r.assets | Where-Object { $_.name -like '*Setup*.exe' } | Select-Object -First 1
-    [pscustomobject]@{ Version = ($r.tag_name -replace '^v', ''); Notes = $r.body; AssetUrl = $asset.url; Published = ([datetime]$r.published_at).ToLocalTime() }
+    # Avec jeton : URL de l'API (fonctionne aussi en prive) ; sans jeton : lien de telechargement public
+    [pscustomobject]@{ Version = ($r.tag_name -replace '^v', ''); Notes = $r.body; AssetUrl = $(if ($tok) { $asset.url } else { $asset.browser_download_url }); Auth = [bool]$tok; Published = ([datetime]$r.published_at).ToLocalTime() }
 }
 function Test-NewerVersion([string]$a, [string]$b) { try { return ([version]$a -gt [version]$b) } catch { return $a -ne $b } }
 function Get-AppUpdate {
@@ -3358,7 +3364,7 @@ function Get-AppUpdate {
     try {
         $rel = Get-GitHubRelease
         if ($rel.AssetUrl -and (Test-NewerVersion $rel.Version $AppVer)) {
-            return [pscustomobject]@{ Source = 'github'; Version = $rel.Version; AssetUrl = $rel.AssetUrl; Notes = $rel.Notes; New = $rel.Published }
+            return [pscustomobject]@{ Source = 'github'; Version = $rel.Version; AssetUrl = $rel.AssetUrl; Auth = $rel.Auth; Notes = $rel.Notes; New = $rel.Published }
         }
     } catch { $script:ghUpdError = $_.Exception.Message }
     try {
@@ -3391,7 +3397,8 @@ $ui.UpdNow.Add_Click({
         if ($u.Source -eq 'github') {
             $ui.UpdText.Text = "Téléchargement de la version $($u.Version)..."; $win.Cursor = 'Wait'; Pump
             $exe = Join-Path $env:TEMP "TuneManagerSetup-$($u.Version).exe"
-            $h = @{ Authorization = "Bearer $(Get-GitHubToken)"; 'User-Agent' = 'TuneManager'; Accept = 'application/octet-stream' }
+            $h = @{ 'User-Agent' = 'TuneManager'; Accept = 'application/octet-stream' }
+            if ($u.Auth) { $h.Authorization = "Bearer $(Get-GitHubToken)" }
             Invoke-WebRequest $u.AssetUrl -Headers $h -OutFile $exe -UseBasicParsing -TimeoutSec 300
             if ((Get-Item $exe).Length -lt 100KB) { throw "Téléchargement incomplet." }
             Unblock-File $exe -ErrorAction SilentlyContinue
@@ -3402,7 +3409,7 @@ $ui.UpdNow.Add_Click({
 })
 # Parametres : jeton GitHub et verification manuelle
 $ui.AppVerText.Text = "Version installée : $AppVer$(if ($AppRepo) { "  ·  dépôt $AppRepo" })"
-$ui.GhTokenState.Text = if (Test-Path $GhTokF) { 'Jeton enregistré (chiffré pour ton compte Windows).' } elseif (Get-Command gh.exe -ErrorAction SilentlyContinue) { 'Jeton fourni par GitHub CLI (gh).' } else { 'Aucun jeton : colle un jeton GitHub en lecture seule.' }
+$ui.GhTokenState.Text = if (Test-Path $GhTokF) { 'Jeton enregistré (chiffré pour ton compte Windows).' } elseif (Get-Command gh.exe -ErrorAction SilentlyContinue) { 'Jeton fourni par GitHub CLI (gh).' } else { 'Aucun jeton : pas nécessaire, le dépôt est public.' }
 $ui.BtnGhSave.Add_Click({
     try { Save-GitHubToken $ui.GhToken.Password.Trim(); $ui.GhToken.Clear(); $ui.GhTokenState.Text = if (Test-Path $GhTokF) { 'Jeton enregistré (chiffré pour ton compte Windows).' } else { 'Jeton supprimé.' } }
     catch { $ui.GhTokenState.Text = "Erreur : $($_.Exception.Message)" }
