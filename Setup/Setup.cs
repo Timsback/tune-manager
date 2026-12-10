@@ -310,7 +310,7 @@ public static class SetupApp {
               <TextBlock x:Name='WTitle' Text='Installer Tune Manager' FontSize='28' FontWeight='Bold' Margin='0,0,0,10'/>
               <TextBlock Style='{StaticResource Sub}' Margin='0,0,0,22' Text='Tune Manager installe et règle toute la chaîne audio ArtIsWar gratuite (ArtTuneDB pour Equalizer APO), puis te laisse choisir tes profils en un clic.'/>
               <TextBlock Style='{StaticResource Item}' Text='●  Profils casque + jeu, activés en un clic'/>
-              <TextBlock Style='{StaticResource Item}' Text='●  EQ de ton casque créé depuis squig.link'/>
+              <TextBlock Style='{StaticResource Item}' Text='●  EQ de ton casque créé depuis squig.link ou AutoEq'/>
               <TextBlock Style='{StaticResource Item}' Text='●  Chaîne audio installée en un clic, Voicemeeter réglé seul'/>
               <TextBlock Style='{StaticResource Item}' Text='●  Mises à jour de la bibliothèque ArtTuneDB'/>
             </StackPanel>
