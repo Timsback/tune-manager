@@ -24,7 +24,8 @@ ou GitHub CLI connecté (`gh auth login`).
 - **Profils** : casque + jeu + style de preset + niveau de ta propre arme + HRIR + boost, activés en un clic
   (fenêtre ou icône de la zone de notification). Boost réglable en direct.
 - **EQ automatique** : cherche ton casque sur squig.link (GadgetryTech en priorité, puis une douzaine d'autres bases squig.link
-  pour les modèles absents, ex. AirPods Pro 3) et crée l'EQ sur la target ArtIsWar
+  pour les modèles absents, ex. AirPods Pro 3, puis la base AutoEq : Rtings, crinacle, oratory1990, Filk… pour la plupart
+  des casques gaming, ex. Logitech G430) et crée l'EQ sur la target ArtIsWar
   de la version du jeu (même algorithme que l'AutoEQ du site).
 - **Configuration** :
   - *Installation* : installation et désinstallation silencieuses (VB-CABLE, Voicemeeter, ReaPlugs,
@@ -54,5 +55,5 @@ powershell -ExecutionPolicy Bypass -File TuneManager.ps1 -Check      # diagnosti
 ## Crédits
 
 ArtTuneDB et son installeur : ArtIsWar (GPL-3.0, bibliothèque CC BY-NC-SA 4.0) — https://github.com/ArtIsWar/ArtTuneDB.
-Equalizer APO, VB-CABLE / Voicemeeter (VB-Audio), ReaPlugs (Cockos), HeSuVi, squig.link (GadgetryTech).
+Equalizer APO, VB-CABLE / Voicemeeter (VB-Audio), ReaPlugs (Cockos), HeSuVi, squig.link (GadgetryTech), AutoEq (Jaakko Pasanen).
 Les composants tiers sont téléchargés depuis leurs sources officielles au moment de l'installation.

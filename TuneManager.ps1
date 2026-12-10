@@ -408,6 +408,8 @@ $SquigSources = @(
     @{ Name = 'iemworld'; Base = 'https://iemworld.squig.link' }
 )
 $SquigCache = Join-Path $env:PUBLIC 'TuneManager\squig'
+# Base AutoEq (GitHub) : PhoneFile « autoeq|dossier », la mesure est « dossier/<modele>.csv » (frequence, raw = moyenne L/R)
+$AutoEqRaw = 'https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results'
 function Init-Squig { if (-not ('SquigEq' -as [type])) { Add-Type -TypeDefinition $squigCs -ReferencedAssemblies System.Core } }
 # PhoneFile : « base|fichier » pour les autres bases, « fichier » seul pour GadgetryTech (profils existants)
 function Split-SquigFile([string]$file) { if ($file -match '^(https://[^|]+)\|(.+)$') { $Matches[1], $Matches[2] } else { $SquigBase, $file } }
@@ -459,6 +461,23 @@ function Get-SquigPhones([scriptblock]$onSource) {
             }
         }
     }
+    # AutoEq (Rtings, crinacle, oratory1990, Filk...) : surtout des casques, dont la plupart des casques gaming
+    if ($onSource) { & $onSource 'AutoEq' }
+    $idx = Join-Path $SquigCache 'autoeq_index.md'
+    if (-not (Test-Path $idx) -or ((Get-Date) - (Get-Item $idx).LastWriteTime).TotalDays -gt 7) {
+        try { Invoke-WebRequest "$AutoEqRaw/INDEX.md" -OutFile "$idx.tmp" -UseBasicParsing -TimeoutSec 30; Move-Item "$idx.tmp" $idx -Force } catch { Remove-Item "$idx.tmp" -ErrorAction SilentlyContinue }
+    }
+    if (Test-Path $idx) {
+        $any = $true
+        foreach ($l in [IO.File]::ReadAllLines($idx)) {
+            # « - [Logitech G430](./Rtings/HMS%20II.3%20over-ear/Logitech%20G430) by Rtings on HMS II.3 »
+            if ($l -notmatch '^- \[(.+)\]\(\./(.+)\) by (.+?)(?: on (.+))?$') { continue }
+            $path = $Matches[2]; $label = "$($Matches[1]) · $($Matches[3])"
+            if ($seen[$label] -and $Matches[4]) { $label = "$label ($($Matches[4]))" }
+            if ($seen[$label]) { continue }; $seen[$label] = 1
+            [pscustomobject]@{ Label = $label; File = "autoeq|$path"; Src = 'AutoEq' }
+        }
+    }
     if (-not $any) { throw 'squig.link injoignable.' }
 }
 function Get-VersionTarget([string]$game, [string]$ver) { Get-ChildItem (Join-Path $Lib "$game\$ver") -Filter '*_Target_*.txt' -ErrorAction SilentlyContinue | Select-Object -First 1 }
@@ -466,11 +485,18 @@ function Get-VersionTarget([string]$game, [string]$ver) { Get-ChildItem (Join-Pa
 function New-HeadphoneEq([string]$label, [string]$file, [string]$game, [string]$ver) {
     Init-Squig
     $tgt = Get-VersionTarget $game $ver; if (-not $tgt) { throw "Pas de target ArtIsWar pour $game $ver." }
-    $base, $f = Split-SquigFile $file
-    $txt = @(); foreach ($c in 'L', 'R') {
-        try { $txt += (Invoke-WebRequest "$base/data/$([uri]::EscapeDataString("$f $c")).txt" -UseBasicParsing -TimeoutSec 30).Content } catch {}
+    $txt = @()
+    if ($file -match '^autoeq\|(.+)$') {
+        $path = $Matches[1]; $leaf = $path -replace '^.*/', ''
+        try { $txt += (Invoke-WebRequest "$AutoEqRaw/$path/$leaf.csv" -UseBasicParsing -TimeoutSec 30).Content } catch {}
+        if (-not $txt.Count) { throw "Mesure introuvable sur AutoEq pour $label." }
+    } else {
+        $base, $f = Split-SquigFile $file
+        foreach ($c in 'L', 'R') {
+            try { $txt += (Invoke-WebRequest "$base/data/$([uri]::EscapeDataString("$f $c")).txt" -UseBasicParsing -TimeoutSec 30).Content } catch {}
+        }
+        if (-not $txt.Count) { throw "Mesure introuvable sur squig.link pour $label." }
     }
-    if (-not $txt.Count) { throw "Mesure introuvable sur squig.link pour $label." }
     $eq = [SquigEq]::Build([string[]]$txt, [IO.File]::ReadAllText($tgt.FullName), 10)
     $name = "$(($label -replace '[\\/:*?""<>|]', '-').Trim()) - $game$ver.txt"
     $store = Join-Path $EqStore "$game\$ver"; New-Item -ItemType Directory $store -Force | Out-Null
@@ -2256,7 +2282,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
                       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
                       <StackPanel Margin="0,0,0,14">
                         <TextBlock Text="Ton casque" FontSize="24" FontWeight="Bold"/>
-                        <TextBlock Text="Choisis un EQ install&#xE9;, ou cherche ton mod&#xE8;le : l'EQ est cr&#xE9;&#xE9; depuis squig.link sur la target ArtIsWar." Style="{StaticResource Sub}"/>
+                        <TextBlock Text="Choisis un EQ install&#xE9;, ou cherche ton mod&#xE8;le : l'EQ est cr&#xE9;&#xE9; depuis squig.link ou AutoEq sur la target ArtIsWar." Style="{StaticResource Sub}"/>
                       </StackPanel>
                       <TextBox x:Name="WzSearch" Grid.Row="1" Style="{StaticResource Input}" Tag="Rechercher un casque ou des &#xE9;couteurs (ex. Kiwi Ears Astral)" Margin="0,0,0,12"/>
                       <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="WzPhones"/></ScrollViewer>
@@ -3162,7 +3188,7 @@ function Wz-Step([int]$n) {
 }
 function Wz-Summary {
     $g, $v = $script:wz.Game -split '\|'; $bv = [int]$ui.WzBoost.Value
-    $src = if ($script:wz.EqName) { 'EQ installé' } else { 'EQ créé depuis squig.link (target ArtIsWar)' }
+    $src = if ($script:wz.EqName) { 'EQ installé' } elseif ("$($script:wz.PhoneFile)" -like 'autoeq|*') { 'EQ créé depuis AutoEq (target ArtIsWar)' } else { 'EQ créé depuis squig.link (target ArtIsWar)' }
     $ui.WzSummary.Text = "Casque : $($script:wz.Phone)  ($src)`nJeu : $g $v`nStyle : $(Fam-Name $script:wz.Family)   ·   Arme : $(Gun-Name $script:wz.Gun)   ·   HRIR : $($script:wz.Hrir)`nBoost : $(if ($bv) { "+$bv dB" } else { 'off' })$(if ($ui.WzOut.SelectedItem) { "`nSortie : $($ui.WzOut.SelectedItem)" })"
 }
 function Open-Wizard($edit) {
@@ -3181,8 +3207,8 @@ function Open-Wizard($edit) {
     $ui.Wizard.Visibility = 'Visible'
     if ($edit) { Wz-Step 2; return }
     if (-not $script:Phones) {
-        $ui.WzMsg.Text = 'Chargement des bases squig.link...'; Pump
-        try { $script:Phones = @(Get-SquigPhones { param($n) $ui.WzMsg.Text = "Chargement des bases squig.link ($n)..."; Pump } | Sort-Object Label) } catch {}
+        $ui.WzMsg.Text = 'Chargement des bases de mesures...'; Pump
+        try { $script:Phones = @(Get-SquigPhones { param($n) $ui.WzMsg.Text = "Chargement des bases de mesures ($n)..."; Pump } | Sort-Object Label) } catch {}
     }
     Wz-Step 1
 }
