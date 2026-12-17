@@ -2243,9 +2243,13 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
             </Border>
             <Grid Grid.Row="2" Margin="0,0,0,12">
               <TextBlock Text="Mes profils" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/>
-              <Button x:Name="BtnNewProfile" Style="{StaticResource Primary}" Content="+  Nouveau profil" Height="42" HorizontalAlignment="Right"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="BtnImportProfile" Style="{StaticResource Ghost}" Content="Importer" ToolTip="Ajouter un profil .tmprofile" Height="42" Margin="0,0,8,0"/>
+                <Button x:Name="BtnExportProfile" Style="{StaticResource Ghost}" Content="Exporter" ToolTip="Partager le profil actif avec son EQ" Height="42" Margin="0,0,8,0"/>
+                <Button x:Name="BtnNewProfile" Style="{StaticResource Primary}" Content="+  Nouveau profil" Height="42"/>
+              </StackPanel>
             </Grid>
-            <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="0,0,-12,0">
+            <ScrollViewer x:Name="ProfileScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="0,0,-12,0">
               <WrapPanel x:Name="ProfList" Margin="0,0,0,8"/>
             </ScrollViewer>
 
@@ -3006,7 +3010,12 @@ function Set-VMA1([string]$out) {
 function Save-Profiles {
     New-Item -ItemType Directory (Split-Path $ProfF) -Force | Out-Null
     $script:Profiles = @(Expand-Profiles $script:Profiles)
-    [IO.File]::WriteAllText($ProfF, (ConvertTo-Json @($script:Profiles) -Depth 4))
+    $tmp = "$ProfF.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject @($script:Profiles) -Depth 4))
+        if ([IO.File]::Exists($ProfF)) { [IO.File]::Replace($tmp, $ProfF, "$ProfF.bak") }
+        else { [IO.File]::Move($tmp, $ProfF) }
+    } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
 }
 function Eq-Label([string]$file) { $b = [IO.Path]::GetFileNameWithoutExtension($file) -replace ' - [\w-]+V\d+$', ''; if ($b -eq 'Flat_EQ') { 'Aucun EQ (plat)' } else { $b } }
 function Fam-Name($k) { if ($FamNames[$k]) { $FamNames[$k] } else { $k } }
@@ -3029,8 +3038,77 @@ function New-Chip([string]$t, [bool]$hot = $false) {
     $b.Child = $tb; $b
 }
 function Profile-Chips($p) { @((Fam-Name $p.Family), "Arme $(Gun-Name $p.Gun)", $p.Hrir, $(if ([int]$p.Boost -gt 0) { "Boost +$($p.Boost) dB" } else { 'Boost off' })) }
+function ConvertTo-PortableEq([string]$text) {
+    # Liste fermée : aucun chemin, plugin ou script fourni par le fichier.
+    $lines = @()
+    $pre = 0
+    foreach ($raw in ($text -split '\r?\n')) {
+        $line = $raw.Trim()
+        if (!$line -or $line.StartsWith('#')) { continue }
+        if ($line -ceq 'Eval: tmNatural = 1') { $lines += 'Eval: tmNatural = 1'; continue }
+        if ($line -match '^Preamp: (-?[0-9]{1,2}(?:\.[0-9]{1,4})?) dB$') {
+            $pre++
+            if ([double]$Matches[1] -gt 0 -or [double]$Matches[1] -lt -60) { throw 'Préampli hors limites.' }
+        } elseif ($line -match '^Filter [0-9]{1,2}: (ON|OFF) (PK|LSC|HSC|LS|HS) Fc ([0-9]{1,5}(?:\.[0-9]{1,4})?) Hz Gain (-?[0-9]{1,2}(?:\.[0-9]{1,4})?) dB Q ([0-9]{1,2}(?:\.[0-9]{1,4})?)$') {
+            if ($Matches[1] -eq 'OFF') { continue }
+            if ([double]$Matches[3] -lt 1 -or [double]$Matches[3] -gt 24000 -or [math]::Abs([double]$Matches[4]) -gt 24 -or [double]$Matches[5] -le 0 -or [double]$Matches[5] -gt 30) { throw 'Filtre EQ hors limites.' }
+        } else { throw 'Commande EQ non prise en charge. Utilise un EQ paramétrique Tune Manager.' }
+        $lines += $line
+    }
+    if ($pre -ne 1 -or $lines.Count -gt 34) { throw 'EQ incomplet ou trop complexe.' }
+    $lines -join [Environment]::NewLine
+}
+function Export-TuneProfile($p, [string]$path) {
+    $eq = Join-Path $Lib "$($p.Game)\$($p.Ver)\eq\$($p.EqName)"
+    if (![IO.File]::Exists($eq)) { throw "EQ introuvable. Réactive le profil avant de l'exporter." }
+    $data = [ordered]@{ Format='TuneManager/1'; Name=$p.Name; Phone=$p.Phone; Game=$p.Game; Ver=$p.Ver
+        Family=$p.Family; Gun=$p.Gun; Hrir=$p.Hrir; Boost=[int]$p.Boost; Eq=(ConvertTo-PortableEq ([IO.File]::ReadAllText($eq))) }
+    [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $data))
+}
+function Read-TuneProfile([string]$path) {
+    if ((Get-Item -LiteralPath $path).Length -gt 65536) { throw 'Fichier trop volumineux.' }
+    $d = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path))
+    if ($d -isnot [pscustomobject] -or $d.Format -isnot [string] -or $d.Format -cne 'TuneManager/1' -or $d.Eq -isnot [string]) { throw 'Format de profil inconnu.' }
+    foreach ($k in 'Name','Phone','Game','Ver','Family','Gun','Hrir') {
+        if ($d.$k -isnot [string] -or !$d.$k.Trim() -or $d.$k.Length -gt 180 -or $d.$k -match '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]') { throw "Champ invalide ($k)." }
+    }
+    if (($d.Boost -isnot [int] -and $d.Boost -isnot [long]) -or $d.Boost -lt 0 -or $d.Boost -gt 12) { throw 'Boost invalide.' }
+    $t = Get-Tunes | Where-Object { $_.Game -eq $d.Game -and $_.Ver -eq $d.Ver -and $_.Family -eq $d.Family -and $_.Gun -eq $d.Gun -and $_.Hrir -eq $d.Hrir } | Select-Object -First 1
+    if (!$t) { throw "Preset $($d.Game) $($d.Ver) / $($d.Family) / $($d.Gun) / $($d.Hrir) absent. Vérifie la bibliothèque ArtTuneDB." }
+    $name = $d.Name.Trim()
+    for ($i=2; $script:Profiles.Name -contains $name; $i++) { $name = "$($d.Name.Trim()) ($i)" }
+    $p = [pscustomobject]@{ Name=$name; Phone=$d.Phone.Trim(); Game=$t.Game; Ver=$t.Ver; Family=$t.Family; Gun=$t.Gun; Hrir=$t.Hrir
+        Boost=[int]$d.Boost; EqName=''; PhoneFile=''; Out=''; LastUsed='' }
+    [pscustomobject]@{ Profile=$p; Eq=(ConvertTo-PortableEq $d.Eq) }
+}
+function Import-TuneProfile($package) {
+    $p = $package.Profile
+    $label = ($p.Phone -replace '[^\p{L}\p{N} _-]', '_')
+    $label = $label.Substring(0,[Math]::Min(70,$label.Length))
+    $p.EqName = "$label $([guid]::NewGuid().ToString('N').Substring(0,10)) - $($p.Game)$($p.Ver).txt"
+    $sub = "$($p.Game)\$($p.Ver)"
+    $old = $script:Profiles
+    $written = @()
+    try {
+        foreach ($folder in (Join-Path $Lib "$sub\eq"), (Join-Path $EqStore $sub)) {
+            [IO.Directory]::CreateDirectory($folder) | Out-Null
+            $file = Join-Path $folder $p.EqName
+            $stream = [IO.File]::Open($file, 'CreateNew', 'Write')
+            $written += $file
+            try { $bytes = [Text.Encoding]::UTF8.GetBytes($package.Eq); $stream.Write($bytes,0,$bytes.Length) }
+            finally { $stream.Dispose() }
+        }
+        $script:Profiles = @($old) + $p
+        Save-Profiles
+    } catch {
+        $script:Profiles = $old
+        foreach ($file in $written) { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
+        throw
+    }
+}
 function Render-Profiles {
     $st = Get-State; $active = $script:Profiles | Where-Object { $_.Name -eq $st.Active } | Select-Object -First 1
+    $ui.BtnExportProfile.IsEnabled = [bool]$active
     if ($active) {
         $ui.ActName.Text = $active.Phone; $ui.ActSub.Text = "$($active.Game) $($active.Ver)$(if ($active.Name -ne "$($active.Phone)  ·  $($active.Game) $($active.Ver)") { "  ·  $($active.Name)" })"
         $ui.ActChips.Children.Clear(); foreach ($c in (Profile-Chips $active)) { [void]$ui.ActChips.Children.Add((New-Chip $c $true)) }
@@ -3063,6 +3141,7 @@ function Render-Profiles {
         $b.Add_MouseEnter({ param($s) if ($s.BorderBrush.Color -ne [Windows.Media.Color]::FromRgb(255, 82, 54)) { $s.BorderBrush = Brush '#7A3426' } })
         $b.Add_MouseLeave({ param($s) $st2 = Get-State; $s.BorderBrush = Brush $(if ($s.Tag -eq $st2.Active) { '#FF5236' } else { '#3A2420' }) })
         $b.Add_MouseLeftButtonUp({ param($s) Activate-Profile $s.Tag })
+        $b.ToolTip = $p.Name
         [void]$ui.ProfList.Children.Add($b)
     }
     Update-StatusBar
@@ -3252,6 +3331,38 @@ function Show-GameSettings {
     }
     $ui.GameOverlay.Visibility = 'Visible'
 }
+$ui.BtnImportProfile.Add_Click({
+    try {
+        $dlg = New-Object Microsoft.Win32.OpenFileDialog
+        $dlg.Title = 'Importer un profil'
+        $dlg.Filter = 'Profil Tune Manager (*.tmprofile)|*.tmprofile'
+        if (!$dlg.ShowDialog($win)) { return }
+        $package = Read-TuneProfile $dlg.FileName
+        $p = $package.Profile
+        $summary = "Importer « $($p.Name) » ?`n$($p.Phone) · $($p.Game) $($p.Ver) · $(Fam-Name $p.Family) · $(Gun-Name $p.Gun) · $($p.Hrir) · Boost +$($p.Boost) dB`nLe son actuel et ta sortie audio seront conservés."
+        if ((Show-Msg $summary 'YesNo' 'Question' @{ Yes='Importer'; No='Annuler' }) -ne 'Yes') { return }
+        Import-TuneProfile $package
+        Render-Profiles
+        $ui.ProfileScroll.ScrollToEnd()
+        Set-Status "Profil « $($p.Name) » importé. Clique sur sa carte pour l'activer."
+    } catch { Show-Msg "Import impossible`n$($_.Exception.Message)" 'OK' 'Warning' | Out-Null }
+})
+$ui.BtnExportProfile.Add_Click({
+    try {
+        $active = (Get-State).Active
+        $p = $script:Profiles | Where-Object { $_.Name -eq $active } | Select-Object -First 1
+        if (!$p) { throw 'Active un profil à exporter.' }
+        $dlg = New-Object Microsoft.Win32.SaveFileDialog
+        $dlg.Title = 'Exporter le profil actif'
+        $dlg.Filter = 'Profil Tune Manager (*.tmprofile)|*.tmprofile'
+        $dlg.DefaultExt = '.tmprofile'
+        $dlg.FileName = ($p.Name -replace '[\\/:*?"<>|]', '_') + '.tmprofile'
+        if (!$dlg.ShowDialog($win)) { return }
+        if ([IO.Path]::GetExtension($dlg.FileName) -ine '.tmprofile') { throw 'Utilise l''extension .tmprofile.' }
+        Export-TuneProfile $p $dlg.FileName
+        Set-Status "Profil « $($p.Name) » exporté avec son EQ."
+    } catch { Show-Msg "Export impossible`n$($_.Exception.Message)" 'OK' 'Warning' | Out-Null }
+})
 $ui.BtnGameSettings.Add_Click({ Show-GameSettings })
 $ui.GsClose.Add_Click({ $ui.GameOverlay.Visibility = 'Collapsed' })
 $ui.BtnEditProfile.Add_Click({ $st = Get-State; $p = $script:Profiles | Where-Object { $_.Name -eq $st.Active } | Select-Object -First 1; if ($p) { Open-Wizard $p } })

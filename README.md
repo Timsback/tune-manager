@@ -36,6 +36,15 @@ utilisable si le dépôt redevient privé.
 - **Réglages en jeu** : rappel des réglages audio obligatoires du jeu (d'après `COD_SETTINGS.md`).
 - **Paramètres** : mises à jour de la bibliothèque ArtTuneDB et de Tune Manager, démarrage avec Windows.
 
+## Partager un profil (à partir de la version 2.4.0)
+
+1. Dans **Profils**, active le profil à partager, puis clique sur **Exporter**. Le fichier `.tmprofile` contient son nom, le casque, le preset, le boost et les filtres d’égalisation. La sortie audio et les chemins locaux restent sur le PC.
+2. Sur l’autre PC, installe la même version du preset ArtTuneDB. Si le fichier est dans un ZIP, extrais-le d’abord.
+3. Dans **Profils → Importer**, sélectionne le fichier et vérifie le résumé. Un doublon reçoit un numéro. L’import conserve le son actuel.
+4. Baisse le volume avant le premier essai, puis clique sur la carte importée pour l’activer sur ta sortie actuelle.
+
+Le format accepte les EQ paramétriques de Tune Manager. Les plugins, les inclusions de fichiers et les réglages externes à l’EQ ne sont pas transférés.
+
 ## Développement
 
 | Élément | Rôle |
